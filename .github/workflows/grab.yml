@@ -75,6 +75,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable grab.yml -R "${{ github.repository }}"
+      # GitHub emails only about failed runs, so this run deliberately ends as "failed" once the server is got:
+      # the email then arrives as "Run failed: Grab Oracle server" and the IP is in this step.
+      - name: SERVER READY - read the IP address here
+        if: steps.first.outputs.GRABBED == 'yes' || steps.grab.outputs.GRABBED == 'yes'
+        run: |
+          echo "The Oracle server is yours. IP address: ${{ steps.first.outputs.IP }}${{ steps.grab.outputs.IP }}"
+          echo "::error::SERVER READY - IP ${{ steps.first.outputs.IP }}${{ steps.grab.outputs.IP }} - this 'failure' is only to send you an email"
+          exit 1
       - name: Not yet - start the next run
         if: steps.grab.outputs.AGAIN == 'yes'
         env:
