@@ -45,7 +45,16 @@ jobs:
           echo "key_file=$HOME/.oci/key.pem" >> ~/.oci/config
           chmod 600 ~/.oci/config ~/.oci/key.pem
           printf '%s\n' "$SSH_PUBLIC_KEY" > key.pub
+      - name: First try (fails here if the keys are wrong)
+        id: first
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+        run: |
+          oci iam region list >/dev/null || { echo "Oracle refused the keys: check OCI_CONFIG and OCI_KEY belong to the same API key."; exit 1; }
+          bash oracle_grab.sh
       - name: Keep trying (every 3 minutes for about 5.5 hours)
+        if: steps.first.outputs.GRABBED != 'yes'
         id: grab
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
@@ -62,7 +71,7 @@ jobs:
           echo "Tried $n times this run; starting the next run."
           echo "AGAIN=yes" >> "$GITHUB_OUTPUT"
       - name: Got it - stop
-        if: steps.grab.outputs.GRABBED == 'yes'
+        if: steps.first.outputs.GRABBED == 'yes' || steps.grab.outputs.GRABBED == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable grab.yml -R "${{ github.repository }}"
