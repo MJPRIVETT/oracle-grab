@@ -1,5 +1,5 @@
 # Keeps asking Oracle for the free Ampere server, around the clock, without any of Matthew's computers.
-# Each run tries every 3 minutes for about 5.5 hours, then starts the next run itself. The hourly schedule only
+# Each run tries every minute for about 5.5 hours, then starts the next run itself. The hourly schedule only
 # restarts the chain if it ever breaks. When the server is got: phone alert (NTFY_TOPIC), workflow switched off.
 # Public repo so GitHub Actions is free and unlimited; nothing secret is in it. Secrets (Settings -> Secrets ->
 # Actions): OCI_CONFIG, OCI_KEY, SSH_PUBLIC_KEY, NTFY_TOPIC.
@@ -53,23 +53,16 @@ jobs:
         run: |
           oci iam region list >/dev/null || { echo "Oracle refused the keys: check OCI_CONFIG and OCI_KEY belong to the same API key."; exit 1; }
           bash oracle_grab.sh
-      - name: Keep trying (every 3 minutes for about 5.5 hours)
-        if: steps.first.outputs.GRABBED != 'yes'
+      - name: Keep trying (every minute for about 5.5 hours)
         id: grab
+        if: steps.first.outputs.GRABBED != 'yes'
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+          LOOP_MINUTES: "330"
         run: |
-          end=$(( $(date +%s) + 330*60 ))
-          n=0
-          while [ "$(date +%s)" -lt "$end" ]; do
-            n=$((n+1))
-            out=$(bash oracle_grab.sh 2>&1); echo "$out"
-            if grep -q "GRABBED=yes" "$GITHUB_OUTPUT"; then exit 0; fi
-            if echo "$out" | grep -q "too many requests"; then sleep 600; else sleep 180; fi
-          done
-          echo "Tried $n times this run; starting the next run."
-          echo "AGAIN=yes" >> "$GITHUB_OUTPUT"
+          bash oracle_grab.sh
+          grep -q "GRABBED=yes" "$GITHUB_OUTPUT" || echo "AGAIN=yes" >> "$GITHUB_OUTPUT"
       - name: Got it - stop
         if: steps.first.outputs.GRABBED == 'yes' || steps.grab.outputs.GRABBED == 'yes'
         env:

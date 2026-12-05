@@ -50,6 +50,7 @@ IMAGE=$(oci compute image list -c "$COMP" --operating-system "Canonical Ubuntu" 
 if [ -z "$IMAGE" ]; then say "No Ubuntu 24.04 image found for $SHAPE"; exit 1; fi
 
 # 4. Try for capacity: bigger first
+attempt() {
 for size in "2 12" "1 6"; do
   set -- $size
   say "Trying $1 core(s) / $2 GB in $AD"
@@ -83,22 +84,37 @@ for size in "2 12" "1 6"; do
     notify "Oracle server ready" "Market Pulse's free Oracle server ($1 core, $2 GB) is yours. IP address: $IP. Tell Claude in the chat."
     echo "GRABBED=yes" >> "${GITHUB_OUTPUT:-/dev/null}"
     echo "IP=$IP" >> "${GITHUB_OUTPUT:-/dev/null}"
-    exit 0
+    return 0
   fi
   if echo "$out" | grep -qi "capacity"; then
     say "Out of capacity"
   elif echo "$out" | grep -q "TooManyRequests"; then
-    say "Oracle says too many requests: waiting for the next run"
-    break
+    say "Oracle says too many requests"
+    return 2
   else
     say "Launch failed for another reason:"
     echo "$out" | tail -n 15
     if echo "$out" | grep -qiE "NotAuthenticated|NotAuthorized|LimitExceeded|QuotaExceeded"; then
       notify "Oracle server search stuck" "The search for the free Oracle server hit an error that retrying won't fix. Tell Claude."
-      exit 1
+      return 3
     fi
   fi
-  sleep 20
+  sleep 5
 done
-say "No capacity this time; next try in about 30 minutes."
+return 1
+}
+
+# 5. One attempt, or (LOOP_MINUTES set) keep going: every 60 s, 5 minutes' pause when Oracle throttles.
+#    The lookups above are done once per run, so each attempt is just the launch request(s).
+end=$(( $(date +%s) + ${LOOP_MINUTES:-0}*60 ))
+n=0
+while :; do
+  n=$((n+1))
+  attempt; rc=$?
+  [ $rc -eq 0 ] && exit 0
+  [ $rc -eq 3 ] && exit 1
+  [ "$(date +%s)" -ge "$end" ] && break
+  if [ $rc -eq 2 ]; then sleep 300; else sleep 60; fi
+done
+say "No capacity after $n attempt(s); trying again next run."
 exit 0
