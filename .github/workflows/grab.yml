@@ -1,0 +1,73 @@
+# Keeps asking Oracle for the free Ampere server, around the clock, without any of Matthew's computers.
+# Each run tries every 3 minutes for about 5.5 hours, then starts the next run itself. The hourly schedule only
+# restarts the chain if it ever breaks. When the server is got: phone alert (NTFY_TOPIC), workflow switched off.
+# Public repo so GitHub Actions is free and unlimited; nothing secret is in it. Secrets (Settings -> Secrets ->
+# Actions): OCI_CONFIG, OCI_KEY, SSH_PUBLIC_KEY, NTFY_TOPIC.
+name: Grab Oracle server
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: grab
+  cancel-in-progress: false
+
+jobs:
+  grab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Oracle command line
+        run: pip install -q oci-cli
+      - name: Credentials
+        env:
+          OCI_CONFIG: ${{ secrets.OCI_CONFIG }}
+          OCI_KEY: ${{ secrets.OCI_KEY }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+        run: |
+          set -eu
+          for v in OCI_CONFIG OCI_KEY SSH_PUBLIC_KEY; do
+            [ -n "${!v}" ] || { echo "Secret $v is not set."; exit 1; }
+          done
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_KEY" > ~/.oci/key.pem
+          printf '%s\n' "$OCI_CONFIG" | tr -d '\r' | grep -v '^key_file' > ~/.oci/config
+          echo "key_file=$HOME/.oci/key.pem" >> ~/.oci/config
+          chmod 600 ~/.oci/config ~/.oci/key.pem
+          printf '%s\n' "$SSH_PUBLIC_KEY" > key.pub
+      - name: Keep trying (every 3 minutes for about 5.5 hours)
+        id: grab
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+        run: |
+          end=$(( $(date +%s) + 330*60 ))
+          n=0
+          while [ "$(date +%s)" -lt "$end" ]; do
+            n=$((n+1))
+            out=$(bash oracle_grab.sh 2>&1); echo "$out"
+            if grep -q "GRABBED=yes" "$GITHUB_OUTPUT"; then exit 0; fi
+            if echo "$out" | grep -q "too many requests"; then sleep 600; else sleep 180; fi
+          done
+          echo "Tried $n times this run; starting the next run."
+          echo "AGAIN=yes" >> "$GITHUB_OUTPUT"
+      - name: Got it - stop
+        if: steps.grab.outputs.GRABBED == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable grab.yml -R "${{ github.repository }}"
+      - name: Not yet - start the next run
+        if: steps.grab.outputs.AGAIN == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/actions/workflows/grab.yml/dispatches" -f ref="${{ github.ref_name }}"
